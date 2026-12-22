@@ -135,7 +135,7 @@ pub fn aes_enc_block(pt_block: State, key_schedule: KeySchedule) -> State {
 #[cfg(test)]
 mod aes_tests {
     use std::mem;
-    use crate::aes::{KEY_LEN_BYTES, aes_256_key_schedule, unpack_bytes};
+    use crate::aes::{AES_BLOCK_LEN_BYTES, KEY_LEN_BYTES, aes_256_key_schedule, aes_enc_block, pack_bytes, unpack_bytes};
 
 
     #[test]
@@ -168,6 +168,24 @@ mod aes_tests {
             correct_ks.map(u128::to_be_bytes),
         );
         
+    }
+
+    #[test]
+    fn test_aes_block_enc() {
+        let plaintext: [u8 ; AES_BLOCK_LEN_BYTES] = std::array::from_fn(
+            |i| (i as u8) * 0x11
+        );
+        let key: [u8 ; KEY_LEN_BYTES] = std::array::from_fn(|i| i as u8);
+
+        let packed = pack_bytes(plaintext);
+        let key_schedule = aes_256_key_schedule(key);
+
+        let ciphertext = aes_enc_block(packed, key_schedule);
+        let cipherbytes = unpack_bytes(ciphertext);
+
+        let correct_cipherbytes = (0x8ea2b7ca516745bfeafc49904b496089u128).to_be_bytes();
+
+        assert_eq!(correct_cipherbytes, cipherbytes)
     }
 
 }
