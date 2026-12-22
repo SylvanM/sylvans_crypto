@@ -4,15 +4,16 @@ use std::{arch::aarch64::{
 
 const KEY_LEN: usize = 256;
 const KEY_LEN_BYTES: usize = KEY_LEN / 8;
-const AES_BLOCK_LEN: usize = 128;
-const AES_BLOCK_LEN_BYTES: usize = AES_BLOCK_LEN / 8;
+pub const AES_BLOCK_LEN: usize = 128;
+pub const AES_BLOCK_LEN_BYTES: usize = AES_BLOCK_LEN / 8;
 
 const ROUNDS: usize = 14;
 
-type AESKey = [u8 ; KEY_LEN_BYTES];
-type AESBlock = [u8 ; AES_BLOCK_LEN_BYTES];
-type State = uint8x16_t;
-type KeySchedule = [uint8x16_t; 15];
+pub type AESKey = [u8 ; KEY_LEN_BYTES];
+// pub type AESBlock = [u8 ; AES_BLOCK_LEN_BYTES];
+pub type AESBlock = uint8x16_t;
+pub type State = uint8x16_t;
+pub type KeySchedule = [uint8x16_t; 15];
 
 const RCON: [u32 ; 8] = [
     u32::from_ne_bytes([0x00, 0x00, 0x00, 0x00]), 
@@ -27,14 +28,14 @@ const RCON: [u32 ; 8] = [
 
 /// Takes in 16 bytes and packs them into a uint8x16_t type to be 
 /// stored in a single register
-fn pack_bytes(bytes: [u8 ; AES_BLOCK_LEN_BYTES]) -> State {
+pub fn pack_bytes(bytes: [u8 ; AES_BLOCK_LEN_BYTES]) -> State {
     unsafe {
         vld1q_u8(bytes.as_ptr())
     }
 }
 
 /// Takes in a uint8x16_t and converts back into [u8 ; 16]
-fn unpack_bytes(packed: uint8x16_t) -> [u8 ; AES_BLOCK_LEN_BYTES] {
+pub fn unpack_bytes(packed: uint8x16_t) -> [u8 ; AES_BLOCK_LEN_BYTES] {
     let mut bytes = [0u8 ; AES_BLOCK_LEN_BYTES];
     
     unsafe {
