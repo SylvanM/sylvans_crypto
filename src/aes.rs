@@ -10,7 +10,6 @@ const AES_BLOCK_LEN_BYTES: usize = AES_BLOCK_LEN / 8;
 const ROUNDS: usize = 14;
 
 type AESKey = [u8 ; KEY_LEN_BYTES];
-type RoundKey = [u8 ; AES_BLOCK_LEN_BYTES];
 type AESBlock = [u8 ; AES_BLOCK_LEN_BYTES];
 type State = uint8x16_t;
 type KeySchedule = [uint8x16_t; 15];
@@ -91,7 +90,7 @@ fn sub_word(w: u32) -> u32 {
 pub fn aes_256_key_schedule(key: AESKey) -> KeySchedule {
 
     const N: usize = 8;
-    const R: usize = 15;
+    const R: usize = ROUNDS + 1;
 
     let key_words: [u32 ; N] = unsafe { // hope no endian issues creep in here!
         mem::transmute(key)
@@ -120,7 +119,7 @@ pub fn aes_256_key_schedule(key: AESKey) -> KeySchedule {
 pub fn aes_enc_block(pt_block: State, key_schedule: KeySchedule) -> State {
     let mut state = pt_block;
     
-    for &key in &key_schedule[..13] {
+    for &key in &key_schedule[..(ROUNDS - 1)] {
         state = unsafe { vaesmcq_u8(vaeseq_u8(state, key)) };
     }
 
@@ -134,8 +133,11 @@ pub fn aes_enc_block(pt_block: State, key_schedule: KeySchedule) -> State {
 
 #[cfg(test)]
 mod aes_tests {
-    use std::mem;
-    use crate::aes::{AES_BLOCK_LEN_BYTES, KEY_LEN_BYTES, aes_256_key_schedule, aes_enc_block, pack_bytes, unpack_bytes};
+    use crate::aes::{
+        AES_BLOCK_LEN_BYTES, KEY_LEN_BYTES, 
+        aes_256_key_schedule, aes_enc_block, 
+        pack_bytes, unpack_bytes
+    };
 
 
     #[test]
