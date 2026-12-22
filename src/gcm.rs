@@ -1,11 +1,11 @@
 use std::arch::aarch64::{
-    uint8x16_t, veorq_u8, vgetq_lane_p64, vmull_high_p64, 
+    uint8x16_t, veorq_u8, vgetq_lane_p64, vmaxvq_u8, vmull_high_p64,
     vmull_p64, vrbitq_u8, vreinterpretq_p64_u8, vreinterpretq_u8_p128,
 };
 
 use crate::stream::CHUNK_SIZE_BLOCKS;
 
-use crate::aes::{AES_BLOCK_LEN_BYTES, AESBlock, KeySchedule, aes_enc_block, pack_bytes, unpack_bytes};
+use crate::aes::{AES_BLOCK_LEN_BYTES, AESBlock, AESKey, KeySchedule, aes_256_key_schedule, aes_enc_block, pack_bytes, unpack_bytes};
 
 const NONCE_LEN: usize = 96;
 const NONCE_LEN_BYTES: usize = NONCE_LEN / 8;
@@ -156,6 +156,92 @@ fn compute_tag(
     tag = galois_mult(h, xor(reverse_bits(lengths), tag));
 
     xor(reverse_bits(tag), encrypted_nonce)
+}
+
+/// The input was too short, or its tag didn't match. Either way, nothing in it
+/// can be trusted.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DecryptError;
+
+/// An instance of Galois/Counter Mode, storing a single key
+/// schedule to be used across a stream.
+/// 
+/// We do not yet currently support stream encryption!
+pub struct Aes256Gcm {
+    key_schedule: KeySchedule
+}
+
+impl Aes256Gcm {
+
+    /// Initialize the AES-256-GCM Block cipher
+    pub fn new(key: AESKey) -> Aes256Gcm {
+        Self { key_schedule: aes_256_key_schedule(key) }
+    }
+
+    /// Encrypt a chunk of bytes
+    /// 
+    /// This formats the output as nonce | ciphertext | tag
+    pub fn enc(&self, plaintext: &[u8]) -> Vec<u8> {
+        let nonce = generate_nonce();
+
+        let mut ciphertext = raw_xor(self.key_schedule, nonce, &to_blocks(plaintext));
+        let tag = compute_tag(nonce, self.key_schedule, &mut ciphertext, plaintext.len());
+
+        let mut output = Vec::with_capacity(NONCE_LEN_BYTES + plaintext.len() + GCM_TAG_LEN_BYTES);
+        output.extend_from_slice(&nonce);
+        for block in ciphertext {
+            output.extend_from_slice(&unpack_bytes(block));
+        }
+        output.truncate(NONCE_LEN_BYTES + plaintext.len()); // drop the padding
+        output.extend_from_slice(&unpack_bytes(tag));
+        output
+    }
+
+    /// Decrypt a chunk of bytes, returning an error if the tag doesn't match.
+    ///
+    /// This expects the input as nonce | ciphertext | tag, the way `enc` returns it
+    pub fn dec(&self, ciphertext: &[u8]) -> Result<Vec<u8>, DecryptError> {
+        // decompose the ciphertext into the nonce, the actual ciphertext,
+        // and then the tag at the end.
+        let (&nonce, rest) = ciphertext.split_first_chunk::<NONCE_LEN_BYTES>().ok_or(DecryptError)?;
+        let (ciphertext, &tag) = rest.split_last_chunk::<GCM_TAG_LEN_BYTES>().ok_or(DecryptError)?;
+
+        // Before we decrypt, we should verify the tag. The tag can be computed
+        // before we decrypt, so go ahead and do that. Return an error that
+        // the decryption cannot be completed if the tag doesn't match!
+        let mut blocks = to_blocks(ciphertext);
+        let expected_tag = compute_tag(nonce, self.key_schedule, &mut blocks, ciphertext.len());
+
+        // The XOR is all zeros only if the tags are equal. Looking at the largest
+        // byte checks all 16 at once, so the timing doesn't show where they differ.
+        let difference = xor(expected_tag, pack_bytes(tag));
+        if unsafe { vmaxvq_u8(difference) } != 0 {
+            return Err(DecryptError);
+        }
+
+        // The tag matches, so go ahead and use the nonce to make the keystream
+        // and decrypt the actual message, which we'll return.
+        let mut plaintext = Vec::with_capacity(blocks.len() * AES_BLOCK_LEN_BYTES);
+        for block in raw_xor(self.key_schedule, nonce, &blocks) {
+            plaintext.extend_from_slice(&unpack_bytes(block));
+        }
+        plaintext.truncate(ciphertext.len()); // drop the padding
+        Ok(plaintext)
+    }
+    
+}
+
+/// Splits bytes into blocks, zero-padding the last one if it's short
+fn to_blocks(bytes: &[u8]) -> Vec<AESBlock> {
+    let (full, rest) = bytes.as_chunks::<AES_BLOCK_LEN_BYTES>();
+    let mut blocks: Vec<AESBlock> = full.iter().copied().map(pack_bytes).collect();
+
+    if !rest.is_empty() {
+        let mut last = [0u8; AES_BLOCK_LEN_BYTES];
+        last[..rest.len()].copy_from_slice(rest);
+        blocks.push(pack_bytes(last));
+    }
+    blocks
 }
 
 #[cfg(test)]
