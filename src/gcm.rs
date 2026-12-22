@@ -124,7 +124,9 @@ fn raw_xor(key_schedule: KeySchedule, nonce: Nonce, input: &[AESBlock]) -> Vec<A
 fn compute_tag(
     nonce: Nonce, 
     key_schedule: KeySchedule, 
-    cipher_stream: &mut [AESBlock], 
+    aad_blocks: &[AESBlock],
+    cipher_blocks: &mut [AESBlock], 
+    aad_len: usize,
     pt_len: usize,
 ) -> GCMTag {
     let encrypted_nonce = aes_enc_block(make_block(nonce, 1), key_schedule);
@@ -135,7 +137,7 @@ fn compute_tag(
     // If the last block is short, zero out everything after the real ciphertext
     let rest = pt_len % AES_BLOCK_LEN_BYTES;
     if rest != 0 {
-        let last = cipher_stream.last_mut().unwrap();
+        let last = cipher_blocks.last_mut().unwrap();
         let mut bytes = unpack_bytes(*last);
         bytes[rest..].fill(0);
         *last = pack_bytes(bytes);
@@ -143,12 +145,14 @@ fn compute_tag(
 
     // Combine all the ciphertexts with H via galois multiplications
     let mut tag = pack_bytes([0 ; 16]);
-    for c in cipher_stream {
+    for a in aad_blocks {
+        tag = galois_mult(h, xor(reverse_bits(a), tag));
+    }
+    for c in cipher_blocks {
         tag = galois_mult(h, xor(reverse_bits(*c), tag));
     }
     
     // For now, let's say that we have no AAD.
-    let aad_len = 0;
     let lengths = ((aad_len as u128 * 8) << 64) | (pt_len as u128 * 8);
 
     let lengths = pack_bytes(lengths.to_be_bytes());
@@ -178,9 +182,9 @@ impl GCMChunkCipher {
     }
 
     /// Encrypt a chunk of bytes
-    pub fn enc(&self, plaintext: &[u8]) -> (Nonce, Vec<u8>, [u8 ; AES_BLOCK_LEN_BYTES]) {
+    pub fn enc(&self, aad: &[u8], plaintext: &[u8]) -> (Nonce, Vec<u8>, [u8 ; AES_BLOCK_LEN_BYTES]) {
         assert!(plaintext.len() <= CHUNK_SIZE, "Plaintext too large! Use a stream");
-        self.enc_with_nonce(generate_nonce(), plaintext)
+        self.enc_with_nonce(generate_nonce(), aad, plaintext)
     }
 
     /// Does the actual work of `enc`, with the nonce passed in
@@ -189,14 +193,15 @@ impl GCMChunkCipher {
     /// not public, because using a nonce twice with the same key breaks GCM.
     fn enc_with_nonce(
         &self, nonce: Nonce, 
-        plaintext: &[u8]
+        aad: &[u8],
+        plaintext: &[u8],
     ) -> (Nonce, Vec<u8>, [u8 ; AES_BLOCK_LEN_BYTES]) {
         let mut cipherblocks = raw_xor(
             self.key_schedule, nonce, &to_blocks(plaintext)
         );
         let tag = compute_tag(
             nonce, self.key_schedule, 
-            &mut cipherblocks, plaintext.len()
+            &to_blocks(aad), &mut cipherblocks, aad.len(), plaintext.len()
         );
 
         let mut ciphertext = Vec::with_capacity(plaintext.len());
@@ -210,16 +215,18 @@ impl GCMChunkCipher {
     /// Decrypt a chunk of bytes, returning an error if the tag doesn't match.
     pub fn dec(
         &self, nonce: Nonce, 
+        aad: &[u8],
         ciphertext: &[u8], tag: [u8 ; AES_BLOCK_LEN_BYTES]
     ) -> Result<Vec<u8>, DecryptError> {
 
         // Before we decrypt, we should verify the tag. The tag can be computed
         // before we decrypt, so go ahead and do that. Return an error that
         // the decryption cannot be completed if the tag doesn't match!
-        let mut blocks = to_blocks(ciphertext);
+        let mut cipher_blocks = to_blocks(ciphertext);
+        let aad_blocks = to_blocks(aad);
         let expected_tag = compute_tag(
             nonce, self.key_schedule, 
-            &mut blocks, ciphertext.len()
+            &aad_blocks, &mut cipher_blocks, aad.len(), ciphertext.len()
         );
 
         // The XOR is all zeros only if the tags are equal. Looking at the largest
@@ -231,8 +238,8 @@ impl GCMChunkCipher {
 
         // The tag matches, so go ahead and use the nonce to make the keystream
         // and decrypt the actual message, which we'll return.
-        let mut plaintext = Vec::with_capacity(blocks.len() * AES_BLOCK_LEN_BYTES);
-        for block in raw_xor(self.key_schedule, nonce, &blocks) {
+        let mut plaintext = Vec::with_capacity(cipher_blocks.len() * AES_BLOCK_LEN_BYTES);
+        for block in raw_xor(self.key_schedule, nonce, &cipher_blocks) {
             plaintext.extend_from_slice(&unpack_bytes(block));
         }
         plaintext.truncate(ciphertext.len()); // drop the padding
