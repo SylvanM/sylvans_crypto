@@ -3,7 +3,7 @@ use std::arch::aarch64::{
     vmull_p64, vrbitq_u8, vreinterpretq_p64_u8, vreinterpretq_u8_p128,
 };
 
-use crate::stream::CHUNK_SIZE_BLOCKS;
+use crate::stream::CHUNK_SIZE;
 
 use crate::aes::{AES_BLOCK_LEN_BYTES, AESBlock, AESKey, KeySchedule, aes_256_key_schedule, aes_enc_block, pack_bytes, unpack_bytes};
 
@@ -182,6 +182,7 @@ impl Aes256Gcm {
     /// 
     /// This formats the output as nonce | ciphertext | tag
     pub fn enc(&self, plaintext: &[u8]) -> Vec<u8> {
+        assert!(plaintext.len() <= CHUNK_SIZE, "Plaintext too large! Use a stream");
         self.enc_with_nonce(generate_nonce(), plaintext)
     }
 
