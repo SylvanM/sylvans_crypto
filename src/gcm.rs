@@ -146,7 +146,7 @@ fn compute_tag(
     // Combine all the ciphertexts with H via galois multiplications
     let mut tag = pack_bytes([0 ; 16]);
     for a in aad_blocks {
-        tag = galois_mult(h, xor(reverse_bits(a), tag));
+        tag = galois_mult(h, xor(reverse_bits(*a), tag));
     }
     for c in cipher_blocks {
         tag = galois_mult(h, xor(reverse_bits(*c), tag));
@@ -182,6 +182,9 @@ impl GCMChunkCipher {
     }
 
     /// Encrypt a chunk of bytes
+    /// 
+    /// This returns the nonce used, the ciphertext, and the tag. The AAD is 
+    /// only used for computing the tag, and is not returned by this function.
     pub fn enc(&self, aad: &[u8], plaintext: &[u8]) -> (Nonce, Vec<u8>, [u8 ; AES_BLOCK_LEN_BYTES]) {
         assert!(plaintext.len() <= CHUNK_SIZE, "Plaintext too large! Use a stream");
         self.enc_with_nonce(generate_nonce(), aad, plaintext)
